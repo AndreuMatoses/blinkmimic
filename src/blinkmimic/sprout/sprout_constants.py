@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import os
 import sys
-from functools import partial
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 SPROUT_TESTS = os.environ.get("SPROUT_TESTS", os.path.join(os.path.dirname(REPO), "sprout_tests"))
 if os.path.join(SPROUT_TESTS, "src") not in sys.path:
     sys.path.insert(0, os.path.join(SPROUT_TESTS, "src"))
 
-from sprout_tests.robot import DEFAULT_POSE, SPROUT_XML, get_spec, get_sprout_cfg  # noqa: E402
+from sprout_tests.robot import DEFAULT_POSE, SPROUT_XML, get_sprout_cfg  # noqa: E402
 
 from blinkmimic.dr import DomainRandCfg  # noqa: E402
 from blinkmimic.robot import RobotSpec  # noqa: E402
@@ -48,7 +47,6 @@ def action_scale(name: str) -> float:
 
 def get_robot_cfg():
     cfg = get_sprout_cfg(delay_steps=(0, 0))
-    cfg.spec_fn = partial(get_spec, jaw_pads=True)
     return cfg
 
 

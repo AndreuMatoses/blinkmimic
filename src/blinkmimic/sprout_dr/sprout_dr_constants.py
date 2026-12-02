@@ -8,17 +8,15 @@ gain scales of 0.9 to 1.1 for each episode. These need the eager collection path
 from __future__ import annotations
 
 import dataclasses
-from functools import partial
 
 from blinkmimic.sprout.sprout_constants import SPEC as BASE
-from sprout_tests.robot import ACTUATOR_GROUPS, get_spec, get_sprout_cfg
+from sprout_tests.robot import ACTUATOR_GROUPS, get_sprout_cfg
 
 DELAY_STEPS = (2, 4)
 
 
 def get_robot_cfg():
     cfg = get_sprout_cfg(delay_steps=DELAY_STEPS)
-    cfg.spec_fn = partial(get_spec, jaw_pads=True)
     return cfg
 
 
