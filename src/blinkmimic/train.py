@@ -14,6 +14,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--robot", type=str, default="g1", help="robot package under blinkmimic/ (g1)")
+parser.add_argument("--task", choices=("motion", "hands"), default="motion",
+                    help="motion: track motion clips; hands: track hand pose targets (blinkmimic.hands, needs --clips)")
+parser.add_argument("--clips", type=str, default=None, help="--task hands: the clip file of sprout_tests/scripts/record_hand_clips.py")
 parser.add_argument("--num_envs", type=int, default=4096)
 parser.add_argument("--iterations", type=int, default=320_000)
 parser.add_argument("--buffer_steps", type=int, default=1000)
@@ -160,10 +163,19 @@ json.dump(vars(args), open(os.path.join(args.log_dir, "args.json"), "w"), indent
 robot = get_robot(args.robot)
 J = robot.num_joints
 kin = Kinematics(robot, dev)
-motion = MotionLib.from_dir(args.motion_dir or robot.motion_dir, robot, kin, dev)
 layout = XiLayout(robot, dev)
 normalize_xi = layout.normalize
-mdp = MDP(kin, motion, torch.tensor(robot.default_joint_pos_list(), device=dev), layout.dim, robot.sensing)
+if args.task == "hands":
+    from blinkmimic.hands import HandClipLib, HandMDP
+
+    assert args.clips, "--task hands needs --clips"
+    assert not args.pi_ref_skip and not args.ref_contact_fix and args.wm_mirror == 0 and args.eprobe_share == 0, \
+        "--task hands: no reference-action skip, reference contacts, mirror or probe sweeps"
+    motion = HandClipLib(args.clips, robot, dev)
+    mdp = HandMDP(kin, motion, torch.tensor(robot.default_joint_pos_list(), device=dev), layout.dim, robot)
+else:
+    motion = MotionLib.from_dir(args.motion_dir or robot.motion_dir, robot, kin, dev)
+    mdp = MDP(kin, motion, torch.tensor(robot.default_joint_pos_list(), device=dev), layout.dim, robot.sensing)
 pipe = ObsPipeline(robot, mdp, layout, dev, PHYSICS_DT)
 K, Hh, HZ = args.goal_frames, args.hist, args.horizon
 GOAL_DIM = motion.goal_dim(K)

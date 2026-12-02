@@ -18,15 +18,5 @@ dependencies = [
   "pillow",
 ]
 
-[tool.uv]
-required-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
-# CUDA 12.8 torch (Blackwell-capable); pinned to versions tested with this code.
-constraint-dependencies = ["torch==2.9.0", "warp-lang==1.16.0"]
-
-[[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
-explicit = true
-
-[tool.uv.sources]
-torch = { index = "pytorch-cu128" }
+# The torch index and the torch 2.9.0 / warp-lang 1.16.0 pins of upstream are removed: as a dependency of sprout_tests,
+# BlinkMimic runs on that project's torch and warp (tested: torch 2.15.0 with CUDA 13.2, warp 1.19.0).
