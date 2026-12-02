@@ -28,9 +28,9 @@ from .robot import RobotSpec
 from .rotations import mat_to_6d, mm3, mv3, quat_to_mat, rot_angle_sq
 
 LOOKAHEAD = (1, 10, 25)  # goal frames after the current frame
-GRIPPER_TIPS = {  # tip offsets on the gripper links (GRIPPER_SITES of sprout_tests.robot)
-    "left_gripper_lower_link": (0.0215, 0.1417, -0.0152),
-    "right_gripper_lower_link": (-0.0215, -0.1417, -0.0152),
+GRIPPER_TIPS = {  # tip offsets on the gripper links (GRIPPER_SITES of sprout_tests.robot, fauna-lab model frames)
+    "left_gripper_lower_link": (-0.0216, 0.141705, -0.015811),
+    "right_gripper_lower_link": (-0.0215, -0.141705, -0.015811),
 }
 STANCE_POINTS = ("left_toe_link", "left_heel_link", "right_toe_link", "right_heel_link", "left_sole_link", "right_sole_link")
 
