@@ -38,7 +38,7 @@ STANCE_POINTS = ("left_toe_link", "left_heel_link", "right_toe_link", "right_hee
 class HandClipLib:
     """Recorded clips as one frame axis, with the clip and bin bookkeeping of MotionLib."""
 
-    def __init__(self, path: str, robot: RobotSpec, device: str):
+    def __init__(self, path: str, robot: RobotSpec, device: str, kin: Kinematics | None = None):
         data = np.load(path)
         if tuple(str(name) for name in data["joint_names"]) != tuple(robot.joint_names):
             raise ValueError(f"the joint order of {path} differs from the robot")
@@ -66,6 +66,19 @@ class HandClipLib:
         within = torch.arange(length, device=device) // BIN_FRAMES
         self.frame_bin = (torch.arange(count, device=device).unsqueeze(1) * bins_per_clip + within).flatten()
         self.lookahead = torch.tensor(LOOKAHEAD, device=device)
+        # The feet stay in place in the clips (track-v9 ends an episode when a foot moves 10 cm). Their positions in each
+        # frame are the anchor of the foot termination of HandMDP.
+        self.foot_p = None
+        if kin is not None:
+            feet = [list(robot.tracked_bodies).index(name) for name in ("left_foot_link", "right_foot_link")]
+            parts = []
+            with torch.no_grad():
+                for start in range(0, self.num_frames, 65536):
+                    end = min(start + 65536, self.num_frames)
+                    bp = kin.forward(self.root_p[start:end], self.root_R[start:end], self.root_v[start:end], self.root_w[start:end],
+                                     self.q[start:end], self.qd[start:end])[0]  # fmt: skip
+                    parts.append(bp[:, feet])
+            self.foot_p = torch.cat(parts)  # (F, 2, 3)
 
     def goal_dim(self, K: int) -> int:
         del K
@@ -99,6 +112,7 @@ class HandRewardCfg:
     soft_limit_factor: float = 0.9
     fall_tilt: float = math.radians(50.0)
     fall_height: float = 0.4  # m, torso height
+    foot_moved: float = 0.1  # m, a foot this far from its clip position ends the episode (needs HandClipLib.foot_p)
 
 
 class HandMDP:
@@ -198,17 +212,29 @@ class HandMDP:
             }
         return r
 
-    def termination(self, S, f) -> torch.Tensor:
-        del f
-        p, R = S[0], S[1]
-        return (R[..., 2, 2] < math.cos(self.cfg.fall_tilt)) | (p[..., 2] < self.cfg.fall_height)
+    def foot_distance(self, S, f) -> torch.Tensor | None:
+        """The distance of each foot from its position in the clip (..., 2), or None without clip foot positions."""
+        if self.motion is None or getattr(self.motion, "foot_p", None) is None:
+            return None
+        bp = self.kin.forward(*S)[0]
+        return (bp[..., self.foot_index, :] - self.motion.foot_p[f]).norm(dim=-1)
 
-    def soft_termination(self, S, f, tz: float = 0.02, tt: float = 0.04) -> torch.Tensor:
-        del f
+    def termination(self, S, f) -> torch.Tensor:
+        p, R = S[0], S[1]
+        done = (R[..., 2, 2] < math.cos(self.cfg.fall_tilt)) | (p[..., 2] < self.cfg.fall_height)
+        distance = self.foot_distance(S, f)
+        if distance is not None:
+            done = done | (distance > self.cfg.foot_moved).any(-1)
+        return done
+
+    def soft_termination(self, S, f, tz: float = 0.02, tt: float = 0.04, tf: float = 0.01) -> torch.Tensor:
         p, R = S[0], S[1]
         alive = (1 - torch.sigmoid((math.cos(self.cfg.fall_tilt) - R[..., 2, 2]) / tt)) * (
             1 - torch.sigmoid((self.cfg.fall_height - p[..., 2]) / tz)
         )
+        distance = self.foot_distance(S, f)
+        if distance is not None:
+            alive = alive * (1 - torch.sigmoid((distance - self.cfg.foot_moved) / tf)).prod(-1)
         return 1 - alive
 
     def critic_features(self, S, f, xi) -> torch.Tensor:

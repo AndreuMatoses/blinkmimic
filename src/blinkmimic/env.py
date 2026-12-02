@@ -133,6 +133,10 @@ class TrackingSim:
         self.xi = torch.zeros(self.N, self.layout.dim, device=dev)
         self.randomizer = DomainRandomizer(robot, self.layout, self, eval_mode=not self.randomize)
         self.randomizer.startup(self.xi)
+        self.finger_ids = torch.tensor(self.randomizer.finger_ids, device=dev) if self.randomizer.finger_ids else None
+        self.finger_timer = None
+        if self.finger_ids is not None and robot.dr.finger_interval_s is not None and self.randomize:
+            self.finger_timer = torch.empty(self.N, device=dev).uniform_(*robot.dr.finger_interval_s)
 
         # ---- sensing (stateful signal chain only if the robot defines one) ----
         self.pipe = ObsPipeline(robot, mdp, self.layout, dev, PHYSICS_DT)
@@ -274,6 +278,7 @@ class TrackingSim:
         worlds, so the random stream differs from reset()). Only the configuration used here is supported: no pushes,
         no sensing state, no per-episode mjlab randomization terms, no actuator delays."""
         assert not self.eval_mode and not self.pipe.stateful and not self.push_enabled
+        assert not self.spec.dr.finger_joints, "reset_masked: no outside finger targets"
         assert not self.randomizer._terms and self.spec.dr.solref_geoms is None and self.spec.dr.com_mass_range is None
         N, dev, m, c = self.N, self.device, self.motion, self.spec.dr
         d = mask
@@ -413,6 +418,8 @@ class TrackingSim:
         a_prev = self.a_prev.clone()
         ep_step = self.ep_step.clone()
         target = self.default_q + xi[:, 1 : 1 + self.J] + self.alpha * a
+        if self.finger_ids is not None:  # outside finger targets (DomainRandCfg.finger_joints) replace the action
+            target[:, self.finger_ids] = xi[:, self.layout.slices["finger_target"]]
         self.robot.set_joint_position_target(target)
         for _ in range(DECIMATION):
             self.scene.write_data_to_sim()
@@ -437,6 +444,13 @@ class TrackingSim:
             out["o"], out["obs_state"] = o, self.pipe.pack(o_state)
         if self.push_enabled:
             out["cut"] = done | self._push(done)
+        if self.finger_timer is not None:
+            self.finger_timer -= CONTROL_DT
+            due = (self.finger_timer <= 0) & ~done
+            ids = due.nonzero(as_tuple=False).squeeze(-1)
+            if len(ids) > 0:
+                self.randomizer.sample_fingers(self.xi, ids)
+                self.finger_timer[ids] = torch.empty(len(ids), device=self.device).uniform_(*self.spec.dr.finger_interval_s)
         # bookkeeping
         self.ep_disc_ret += (self.gamma ** ep_step.float()) * r
         self.ep_ret += r

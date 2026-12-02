@@ -1,3 +1,31 @@
+# BlinkMimic (fork with Sprout hand tracking)
+
+This fork adds a hand pose tracking task for the Fauna Sprout robot of the private
+`sprout_tests` project (`--task hands`). The G1 motion tracking of
+upstream is unchanged. Setup, as used there: clone this fork beside `sprout_tests`; that project has it as an editable
+dependency (`../blinkmimic`) and runs it on its own torch (2.15, CUDA 13.2). The torch index and the torch / warp-lang
+pins of upstream are removed from `pyproject.toml`; the G1 recipe gives the same result on these versions.
+
+- `src/blinkmimic/sprout*/`: Sprout robot specs from `sprout_tests.robot` (27 joints, track-v9 action scales).
+  `sprout`: no randomization beyond upstream; `sprout_dr`: command delays (10 to 20 ms), pushes, motor gains;
+  `sprout_full`: plus hand payloads (0 to 0.5 kg) and outside finger targets at episode starts; `sprout_full2`: plus
+  finger target changes every 1 to 4 s.
+- `src/blinkmimic/hands.py`: the target library (clips of `sprout_tests/scripts/record_hand_clips.py`: track-v9 runs)
+  and the MDP: hand poses in the stance frame from differentiable forward kinematics, a fall and foot termination.
+- `src/blinkmimic/dr.py`: new randomization terms `payload_*` and `finger_*` (eager collection only).
+- `scripts/presets.sh`: `hands` (masked resets, collection graph), `hands_dr`, `hands_full`, `hands_full2` (eager).
+- `tools/eval_hands.py`: evaluation on held-out clips in this simulator. The fair test against track-v9 is
+  `sprout_tests/scripts/eval_blinkmimic_hands.py`, in the mjlab task of sprout_tests.
+
+```bash
+# in sprout_tests: uv run scripts/record_hand_clips.py --count 2048 --output data/hand_clips.npz
+PRESET_NAME=hands_full2 PYTHON=../sprout_tests/.venv/bin/python bash scripts/train_hands.sh logs/sprout_hands ../sprout_tests/data/hand_clips.npz
+```
+
+The upstream README follows.
+
+---
+
 # BlinkMimic
 
 **Whole-body motion tracking for the Unitree G1 in about 3 minutes on one RTX 4090.**

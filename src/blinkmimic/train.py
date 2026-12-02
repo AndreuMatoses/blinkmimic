@@ -171,7 +171,7 @@ if args.task == "hands":
     assert args.clips, "--task hands needs --clips"
     assert not args.pi_ref_skip and not args.ref_contact_fix and args.wm_mirror == 0 and args.eprobe_share == 0, \
         "--task hands: no reference-action skip, reference contacts, mirror or probe sweeps"
-    motion = HandClipLib(args.clips, robot, dev)
+    motion = HandClipLib(args.clips, robot, dev, kin=kin)
     mdp = HandMDP(kin, motion, torch.tensor(robot.default_joint_pos_list(), device=dev), layout.dim, robot)
 else:
     motion = MotionLib.from_dir(args.motion_dir or robot.motion_dir, robot, kin, dev)

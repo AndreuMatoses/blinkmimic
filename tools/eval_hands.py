@@ -1,7 +1,7 @@
 """Evaluate Sprout hand tracking checkpoints (--task hands) on held-out clips of sprout_tests/scripts/record_hand_clips.py.
 
 Each clip plays once from its first frame (the start of the settle phase), with no randomization and no noise. A clip
-fails when the training termination triggers (a fall). The hand errors count the frames after TRACK_SECONDS (the end
+fails when the training termination triggers (a fall, or a foot 10 cm from its clip position). The hand errors count the frames after TRACK_SECONDS (the end
 of the blend from the start pose to the trajectory) of the clips without a fall. The PPO tracker track-v9 made the
 clips, and its own hand position error on the same frames is in the clip file, so the report shows both.
 
@@ -41,7 +41,7 @@ def main() -> None:
     dev = "cuda:0"
     robot = get_robot("sprout")
     kin = Kinematics(robot, dev)
-    lib = HandClipLib(args.clips, robot, dev)
+    lib = HandClipLib(args.clips, robot, dev, kin=kin)
     mdp = HandMDP(kin, lib, torch.tensor(robot.default_joint_pos_list(), device=dev), XiLayout(robot, dev).dim, robot)
     count = len(lib.names)
     env = TrackingSim(make_sim(robot), count, robot, lib, mdp, dev, eval_mode=True)

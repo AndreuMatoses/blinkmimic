@@ -53,6 +53,18 @@ class DomainRandCfg:
     push_interval_s: tuple[float, float] | None = None
     push_velocity: tuple[float, ...] = (0.0,) * 6
     """Root velocity kick (x, y, z, roll, pitch, yaw half-ranges) every push_interval_s."""
+    payload_bodies: tuple[str, ...] = ()
+    payload_range: tuple[float, float] = (0.0, 0.0)
+    """Mass (kg) added at the center of mass of each of ``payload_bodies`` (a held object), per episode."""
+    finger_joints: tuple[str, ...] = ()
+    finger_open_range: tuple[float, float] = (0.0, 0.0)
+    finger_closed_fraction: float = 0.0
+    """Joints with an outside position target (fingers that a high-level skill moves), per episode: an opening angle in
+    ``finger_open_range`` toward the larger side of the joint range, or closed (the other limit) with
+    ``finger_closed_fraction``. The target replaces the policy action of these joints."""
+    finger_interval_s: tuple[float, float] | None = None
+    """Also a new finger target after a random time in this range, during the episode (eager collection only). The
+    target is part of xi, so the world model sees each change; no cut of the training windows is necessary."""
     reset_pos: tuple[float, float, float] = (0.05, 0.05, 0.01)
     reset_rot: tuple[float, float, float] = (0.1, 0.1, 0.2)
     reset_lin_vel: tuple[float, float, float] = (0.5, 0.5, 0.2)
@@ -101,6 +113,11 @@ class XiLayout:
                                 if not any(re.fullmatch(p, m.body(b).name) for p in excl)]  # fmt: skip
             add("link_mass", [sum(c.link_mass_range) / 2] * len(self.link_bodies),
                 [(c.link_mass_range[1] - c.link_mass_range[0]) / 2] * len(self.link_bodies))  # fmt: skip
+        if c.payload_bodies:
+            lo, hi = c.payload_range
+            add("payload", [(lo + hi) / 2] * len(c.payload_bodies), [max((hi - lo) / 2, 1e-6)] * len(c.payload_bodies))
+        if c.finger_joints:
+            add("finger_target", [0.6] * len(c.finger_joints), [0.8] * len(c.finger_joints))
         if c.solref_geoms is not None:
             add("solref", [sum(c.solref_timeconst) / 2, sum(c.solref_dampratio) / 2],
                 [max((c.solref_timeconst[1] - c.solref_timeconst[0]) / 2, 1e-6),
@@ -164,6 +181,16 @@ class DomainRandomizer:
             alpha = (math.log(c.link_mass_range[0]) / 2, math.log(c.link_mass_range[1]) / 2)
             self._terms.append((dr.pseudo_inertia, cfg, dict(alpha_range=alpha)))
             self.link_body_ids = ent.indexing.body_ids[[ent.body_names.index(b) for b in layout.link_bodies]]
+        if c.payload_bodies:
+            cfg = SceneEntityCfg("robot", body_names=tuple(f"^{re.escape(b)}$" for b in c.payload_bodies), preserve_order=True)
+            self._terms.append((dr.body_mass, cfg, dict(ranges=c.payload_range, operation="add")))
+            self.payload_body_ids = ent.indexing.body_ids[[ent.body_names.index(b) for b in c.payload_bodies]]
+        self.finger_ids = [robot.joint_names.index(n) for n in c.finger_joints]
+        if self.finger_ids:
+            ranges = [sim.mj_model.joint(f"robot/{n}").range for n in c.finger_joints]
+            self.finger_sign = torch.tensor([1.0 if hi > -lo else -1.0 for lo, hi in ranges], dtype=torch.float32, device=dev)
+            self.finger_closed = torch.tensor([float(lo if hi > -lo else hi) for lo, hi in ranges], dtype=torch.float32, device=dev)
+            self.finger_default = torch.tensor([robot.default_joint_pos_list()[i] for i in self.finger_ids], dtype=torch.float32, device=dev)
         for act_ids, kp, kd in c.pd_gain_scale:
             cfg = SceneEntityCfg("robot", actuator_ids=list(act_ids))
             self._terms.append((dr.pd_gains, cfg, dict(kp_range=kp, kd_range=kd, operation="scale")))
@@ -203,8 +230,17 @@ class DomainRandomizer:
                 xi[:, self.layout.slices[name]] = 1.0
         if "solref" in self.layout.slices:
             xi[:, self.layout.slices["solref"]] = sim.get_default_field("geom_solref")[self.solref_geoms[0]]
+        if "finger_target" in self.layout.slices:
+            xi[:, self.layout.slices["finger_target"]] = self.finger_default
         if "qd_tau_scale" in self.layout.slices:
             xi[:, self.layout.slices["qd_tau_scale"]] = 1.0
+
+    def sample_fingers(self, xi: torch.Tensor, env_ids: torch.Tensor):
+        """New outside finger targets (DomainRandCfg.finger_joints) for the worlds ``env_ids``."""
+        c, n, k, dev = self.cfg, len(env_ids), len(self.finger_ids), xi.device
+        opening = self.finger_sign * torch.empty(n, k, device=dev).uniform_(*c.finger_open_range)
+        closed = torch.rand(n, k, device=dev) < c.finger_closed_fraction
+        xi[env_ids, self.layout.slices["finger_target"]] = torch.where(closed, self.finger_closed.expand(n, k), opening)
 
     # ------------------------------------------------------------------ per episode
     def reset_masked(self, xi: torch.Tensor, mask: torch.Tensor):
@@ -251,6 +287,11 @@ class DomainRandomizer:
         if c.damping_range is not None:
             default = sim.get_default_field("dof_damping")[self.dof_ids]
             xi[env_ids, L.slices["damping"]] = torch.where(default > 0, sim.model.dof_damping[env_ids[:, None], self.dof_ids] / default.clamp(min=1e-9), 1.0)
+        if c.payload_bodies:
+            b = self.payload_body_ids
+            xi[env_ids, L.slices["payload"]] = sim.model.body_mass[env_ids[:, None], b] - sim.get_default_field("body_mass")[b]
+        if self.finger_ids:
+            self.sample_fingers(xi, env_ids)
         # sensing terms (they shape what the policy reads, so the world model and critic get them too)
         s = self.spec.sensing
         if s.imu is not None:
